@@ -3,8 +3,10 @@
 /docs
 go-learnings.md
 .agents/go-learnings.md
-# Python Bytecode
+# Python Bytecode & Virtual Environments
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.venv/
+venv/
