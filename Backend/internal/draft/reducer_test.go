@@ -165,3 +165,44 @@ func TestCompleteDraftTransition(t *testing.T) {
 		t.Fatalf("expected StateFinished, got %s", room.agg.State)
 	}
 }
+
+func TestRoomPassivationAndDoneBroadcast(t *testing.T) {
+	store := newInMemoryEventStore()
+	hub := NewHub(nil, store)
+	room := NewRoom("ROOM-PASSIVATE", nil, store, hub)
+	room.idleTimeout = 30 * time.Millisecond
+
+	hub.mu.Lock()
+	hub.rooms["ROOM-PASSIVATE"] = room
+	hub.mu.Unlock()
+
+	go room.Run()
+
+	// Register then unregister a client to verify idle timer resets and fires cleanly after disconnect
+	client := &Client{room: room, userID: "player1", sendCh: make(chan []byte, 16)}
+	room.register <- client
+	room.unregister <- client
+
+	select {
+	case <-room.Done():
+	case <-time.After(1 * time.Second):
+		t.Fatalf("expected room to passivate and close Done() after idle timeout")
+	}
+
+	hub.mu.RLock()
+	_, stillInHub := hub.rooms["ROOM-PASSIVATE"]
+	hub.mu.RUnlock()
+	if stillInHub {
+		t.Fatalf("expected passivated room to be evicted from Hub")
+	}
+
+	// Verify concurrent register attempts unblock immediately on <-room.Done() instead of deadlocking
+	lateClient := &Client{room: room, userID: "player2", sendCh: make(chan []byte, 16)}
+	select {
+	case room.register <- lateClient:
+		t.Fatalf("expected send on dead room to fall back to <-room.Done()")
+	case <-room.Done():
+	case <-time.After(200 * time.Millisecond):
+		t.Fatalf("register send deadlocked on passivated room")
+	}
+}

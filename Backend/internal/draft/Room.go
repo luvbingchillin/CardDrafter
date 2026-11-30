@@ -68,6 +68,7 @@ type Room struct {
 	unregister  chan *Client
 	actionChan  chan PlayerAction
 	done        chan struct{}
+	idleTimeout time.Duration
 }
 
 func NewRoom(id string, packService PackOpener, eventStore EventStore, hub *Hub) *Room {
@@ -82,6 +83,7 @@ func NewRoom(id string, packService PackOpener, eventStore EventStore, hub *Hub)
 		unregister:  make(chan *Client),
 		actionChan:  make(chan PlayerAction, 64),
 		done:        make(chan struct{}),
+		idleTimeout: roomIdleTimeout,
 	}
 }
 
@@ -97,7 +99,11 @@ func (r *Room) Run() {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
-	idleTimer := time.NewTimer(roomIdleTimeout)
+	timeout := r.idleTimeout
+	if timeout <= 0 {
+		timeout = roomIdleTimeout
+	}
+	idleTimer := time.NewTimer(timeout)
 	defer idleTimer.Stop()
 
 	for {
@@ -109,7 +115,7 @@ func (r *Room) Run() {
 
 		case <-idleTimer.C:
 			if len(r.clients) == 0 {
-				log.Printf("Room %s idle for %v with 0 connected clients; passivating actor", r.id, roomIdleTimeout)
+				log.Printf("Room %s idle for %v with 0 connected clients; passivating actor", r.id, timeout)
 				if r.hub != nil {
 					r.hub.RemoveRoom(r.id)
 				}
@@ -180,9 +186,9 @@ func (r *Room) Run() {
 
 				r.broadcastLobbyUpdate()
 
-				// Start 5-minute idle passivation timer when room becomes empty
+				// Start idle passivation timer when room becomes empty
 				if len(r.clients) == 0 {
-					idleTimer.Reset(roomIdleTimeout)
+					idleTimer.Reset(timeout)
 				}
 			}
 
