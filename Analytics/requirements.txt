@@ -8,4 +8,9 @@ grpcio>=1.62.0
 grpcio-tools>=1.62.0
 redis>=5.0.0
 pymongo>=4.6.0
-
+celery[redis]>=5.4.0
+prometheus-client>=0.20.0
+opentelemetry-sdk>=1.25.0
+opentelemetry-exporter-otlp-proto-http>=1.25.0
+opentelemetry-instrumentation-fastapi>=0.46b0
+opentelemetry-instrumentation-grpc>=0.46b0

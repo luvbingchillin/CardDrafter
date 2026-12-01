@@ -1,6 +1,7 @@
 package draft
 
 import (
+	"backend/internal/telemetry"
 	"log"
 	"sync"
 )
@@ -30,6 +31,7 @@ func (h *Hub) GetOrCreateRoom(id string) *Room {
 
 	room := NewRoom(id, h.packService, h.eventStore, h)
 	h.rooms[id] = room
+	telemetry.ActiveDraftRooms.Set(float64(len(h.rooms)))
 	go room.Run()
 	return room
 }
@@ -38,4 +40,5 @@ func (h *Hub) RemoveRoom(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.rooms, id)
+	telemetry.ActiveDraftRooms.Set(float64(len(h.rooms)))
 }

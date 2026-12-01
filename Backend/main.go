@@ -14,6 +14,7 @@ import (
 	"backend/internal/handlers"
 	"backend/internal/repository"
 	"backend/internal/services"
+	"backend/internal/telemetry"
 
 	"github.com/joho/godotenv"
 )
@@ -24,6 +25,20 @@ func main() {
 	}
 
 	slog.Info("Starting Card Simulator Backend...")
+
+	// 0. Initialize OpenTelemetry TracerProvider (flushes cleanly on shutdown)
+	tracerShutdown, err := telemetry.InitTracer(context.Background(), "cardsim-backend")
+	if err != nil {
+		slog.Warn("OpenTelemetry tracer initialization failed; continuing without tracing", "err", err)
+	} else {
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := tracerShutdown(ctx); err != nil {
+				slog.Error("Failed to flush OpenTelemetry traces", "err", err)
+			}
+		}()
+	}
 
 	if os.Getenv("JWT_SECRET") == "" {
 		slog.Warn("JWT_SECRET environment variable is not set; authenticated endpoints will reject tokens")
@@ -52,7 +67,8 @@ func main() {
 		redisAddr = "localhost:6379"
 	}
 	var eventStore draft.EventStore
-	rdb, err := repository.NewRedisClient(redisAddr, "")
+	redisPassword := os.Getenv("REDIS_PASSWORD")
+	rdb, err := repository.NewRedisClient(redisAddr, redisPassword)
 	if err != nil {
 		slog.Warn("Redis unavailable; continuing without cache/stream persistence", "addr", redisAddr, "err", err)
 	} else {

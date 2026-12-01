@@ -39,7 +39,8 @@ def init_redis() -> redis.Redis:
     """Initializes and returns a Redis client configured via environment variables."""
     host = os.getenv("REDIS_HOST", "localhost")
     port = int(os.getenv("REDIS_PORT", 6379))
-    return redis.Redis(host=host, port=port, decode_responses=True)
+    password = os.getenv("REDIS_PASSWORD") or None
+    return redis.Redis(host=host, port=port, password=password, decode_responses=True)
 
 
 def setup_consumer_group(r: redis.Redis) -> None:
@@ -111,6 +112,12 @@ def process_batch(events: list) -> None:
 
     # 3. Insert raw historical rolls into 'roll_logs'
     db["roll_logs"].insert_many(audit_logs, ordered=False)
+    try:
+        from app.telemetry import PACK_EVENTS_PROCESSED
+
+        PACK_EVENTS_PROCESSED.inc(len(audit_logs))
+    except Exception:
+        pass
 
     # 4. Aggregate rarity counts per set using Pandas
     if records:

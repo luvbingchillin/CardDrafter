@@ -16,3 +16,13 @@ type SetAnalytics struct {
 	CommonCount      int64         `bson:"common_count"        json:"common_count"`
 	LastUpdated      time.Time     `bson:"last_updated"        json:"last_updated"`
 }
+
+type LuckLeaderboardEntry struct {
+	UserID      string    `bson:"user_id"      json:"user_id"`
+	PacksOpened int64     `bson:"packs_opened" json:"packs_opened"`
+	MythicCount int64     `bson:"mythic_count" json:"mythic_count"`
+	RareCount   int64     `bson:"rare_count"   json:"rare_count"`
+	MythicRate  float64   `bson:"mythic_rate"  json:"mythic_rate"`
+	LuckScore   float64   `bson:"luck_score"   json:"luck_score"`
+	UpdatedAt   time.Time `bson:"updated_at"   json:"updated_at"`
+}

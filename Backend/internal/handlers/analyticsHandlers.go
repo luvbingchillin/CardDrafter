@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 )
 
 // maxRequestBodyBytes caps incoming JSON request bodies at 1 MB to prevent memory exhaustion DoS.
@@ -21,6 +22,7 @@ func writeJSONError(w http.ResponseWriter, message string, status int) {
 // AnalyticsProvider defines the analytics query contract required by AnalyticsHandler.
 type AnalyticsProvider interface {
 	GetAnalyticsBySet(ctx context.Context, setCode string) (*models.SetAnalytics, error)
+	GetLuckLeaderboard(ctx context.Context, limit int64) ([]models.LuckLeaderboardEntry, error)
 }
 
 // AnalyticsHandler handles HTTP requests for pack opening analytics and statistics.
@@ -54,5 +56,31 @@ func (h *AnalyticsHandler) GetSetAnalytics(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(analytics); err != nil {
 		slog.Error("Failed to encode analytics response", "set_code", setCode, "err", err)
+	}
+}
+
+// GetLuckLeaderboard handles GET /api/analytics/leaderboard/luck?limit=20.
+// Reads materialized rankings computed asynchronously by the Python Celery worker.
+func (h *AnalyticsHandler) GetLuckLeaderboard(w http.ResponseWriter, r *http.Request) {
+	var limit int64 = 20
+	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+		parsed, err := strconv.ParseInt(rawLimit, 10, 64)
+		if err != nil || parsed <= 0 || parsed > 100 {
+			writeJSONError(w, "limit must be an integer between 1 and 100", http.StatusBadRequest)
+			return
+		}
+		limit = parsed
+	}
+
+	entries, err := h.analyticsRepo.GetLuckLeaderboard(r.Context(), limit)
+	if err != nil {
+		slog.Error("Failed to retrieve luck leaderboard", "err", err)
+		writeJSONError(w, "failed to retrieve luck leaderboard", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(entries); err != nil {
+		slog.Error("Failed to encode luck leaderboard response", "err", err)
 	}
 }

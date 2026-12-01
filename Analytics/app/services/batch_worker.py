@@ -1,3 +1,9 @@
+"""First-principles distributed worker reference (Redis LIST + SET NX EX lease + heartbeat).
+
+Retained as a conceptual reference for distributed lease mechanics. Production periodic and
+on-demand batch tasks run through Celery (app/celery_app.py and app/tasks/leaderboard.py).
+"""
+
 import json
 import logging
 import os

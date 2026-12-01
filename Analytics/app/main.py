@@ -5,8 +5,10 @@ import grpc
 from fastapi import FastAPI
 
 from app.routers.packs import router as packs_router
+from app.routers.leaderboard import router as leaderboard_router
 from app.gen import analytics_pb2_grpc
 from app.services.grpc_service import AnalyticsServicer
+from app.telemetry import setup_telemetry
 import threading
 from app.services.stream_consumer import run_stream_consumer
 
@@ -57,9 +59,13 @@ app = FastAPI(
 )
 
 
+setup_telemetry(app)
+
+
 @app.get("/health")
 async def health_check():
     return {"status": "ok", "service": "analytics"}
 
 
 app.include_router(packs_router, prefix="/api/v1/packs", tags=["Packs"])
+app.include_router(leaderboard_router, prefix="/api/v1/leaderboard", tags=["Leaderboard"])

@@ -4,7 +4,10 @@ import (
 	"backend/internal/draft"
 	"backend/internal/handlers"
 	"backend/internal/middleware"
+	"backend/internal/telemetry"
 	"net/http"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 func setupRoutes(
@@ -12,7 +15,7 @@ func setupRoutes(
 	packHandler *handlers.PackHandler,
 	analyticsHandler *handlers.AnalyticsHandler,
 	draftHandler *draft.DraftHandler,
-	healthHandler  *handlers.HealthHandler,
+	healthHandler *handlers.HealthHandler,
 ) http.Handler {
 	router := http.NewServeMux()
 	router.HandleFunc("GET /api/packs", handlers.GetPacks)
@@ -25,8 +28,19 @@ func setupRoutes(
 	router.HandleFunc("POST /api/packs/{setCode}/open", packHandler.OpenPack)
 	router.HandleFunc("POST /api/packs/{setCode}/simulate", packHandler.SimulatePacks)
 	router.HandleFunc("GET /api/packs/{setCode}/analytics", analyticsHandler.GetSetAnalytics)
+	router.HandleFunc("GET /api/analytics/leaderboard/luck", analyticsHandler.GetLuckLeaderboard)
 	router.Handle("GET /api/draft/{roomId}/ws", middleware.OptionalAuthMiddleware(http.HandlerFunc(draftHandler.ServeWs)))
 	router.HandleFunc("GET /healthz", healthHandler.Liveness)
 	router.HandleFunc("GET /readyz", healthHandler.Readiness)
-	return router
+	router.Handle("GET /metrics", telemetry.MetricsHandler())
+
+	// Wrap routes with Prometheus latency/counter middleware + OpenTelemetry HTTP tracing
+	instrumented := telemetry.HTTPMetricsMiddleware(router)
+	return otelhttp.NewHandler(
+		instrumented,
+		"cardsim-backend",
+		otelhttp.WithFilter(func(r *http.Request) bool {
+			return r.URL.Path != "/metrics" && r.URL.Path != "/healthz"
+		}),
+	)
 }
