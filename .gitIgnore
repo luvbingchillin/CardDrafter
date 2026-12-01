@@ -10,3 +10,4 @@ __pycache__/
 *.pyd
 .venv/
 venv/
+.pytest_cache/

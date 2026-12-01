@@ -1,17 +1,59 @@
-version: '3.8'
-
 services:
-  # 1. Redis Service
+  # 1. Redis 7 Broker & Event Store (AOF durability + optional password auth)
   redis:
     image: redis:7-alpine
     container_name: cardsim-redis
+    command:
+      - sh
+      - -c
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+        else
+          exec redis-server --appendonly yes
+        fi
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     ports:
       - "6379:6379"
     volumes:
       - redis-data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          if [ -n "$$REDIS_PASSWORD" ]; then
+            redis-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG
+          else
+            redis-cli ping | grep -q PONG
+          fi
+      interval: 10s
+      timeout: 3s
+      retries: 5
     restart: unless-stopped
 
-  # 2. Go Backend Service
+  # 2. Jaeger All-in-One (OpenTelemetry OTLP Trace Collector + UI on :16686)
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    container_name: cardsim-jaeger
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686" # Jaeger Trace UI
+      - "4318:4318"   # OTLP HTTP receiver
+    restart: unless-stopped
+
+  # 3. Prometheus Metrics Scraper (UI on :9090)
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: cardsim-prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  # 4. Go Backend Gateway & Real-Time Draft Engine
   backend:
     build:
       context: ./Backend
@@ -20,6 +62,7 @@ services:
       - "8000:8000"
     environment:
       - REDIS_ADDR=redis:6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - ANALYTICS_ADDR=analytics:50051
       - MONGODB_URI=${MONGODB_URI}
       - JWT_SECRET=${JWT_SECRET}
@@ -27,29 +70,82 @@ services:
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
       - GOOGLE_REDIRECT_URL=${GOOGLE_REDIRECT_URL}
       - FRONTEND_URL=${FRONTEND_URL:-http://localhost}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
     depends_on:
-      - redis
-      - analytics
+      redis:
+        condition: service_healthy
+      analytics:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8000/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
-  # 3. Python Analytics & Data Science Service
+  # 5. Python Analytics API, gRPC Server & Real-Time Stream Consumer
   analytics:
     build:
       context: ./Analytics
       dockerfile: Dockerfile
     container_name: cardsim-analytics
     ports:
-      - "8001:8001"   # FastAPI HTTP docs & health check
+      - "8001:8001"   # FastAPI HTTP, /health, /metrics
       - "50051:50051" # gRPC binary port
-    restart: unless-stopped
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - MONGODB_URI=${MONGODB_URI}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # 6. Production Celery Worker (Executes Scheduled & On-Demand Batch Tasks)
+  celery-worker:
+    build:
+      context: ./Analytics
+      dockerfile: Dockerfile
+    container_name: cardsim-celery-worker
+    command: ["celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - MONGODB_URI=${MONGODB_URI}
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
 
-  # 4. Frontend + Nginx Service
+  # 7. Production Celery Beat Scheduler (Periodic Leaderboard Recomputation)
+  celery-beat:
+    build:
+      context: ./Analytics
+      dockerfile: Dockerfile
+    container_name: cardsim-celery-beat
+    command: ["celery", "-A", "app.celery_app", "beat", "--loglevel=info"]
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # 8. Frontend + Nginx Reverse Proxy
   frontend:
     build:
       context: ./Frontend
@@ -57,7 +153,8 @@ services:
     ports:
       - "80:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
